@@ -19,3 +19,7 @@ __pycache__/
 # Design mock-ups (not part of the app)
 samples/
 design-directions.html
+
+# Browser edition build output
+dist/
+build/

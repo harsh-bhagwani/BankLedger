@@ -17,6 +17,24 @@ Setting up on another computer: install Python 3.10+ from python.org, copy this 
 **Install BankLedger.bat** once (it needs the internet this one time to download the libraries), then use the shortcut.
 If the shortcut goes missing, run **Create Desktop Shortcut.bat**.
 
+## Browser edition (Netlify)
+
+The same app also runs as a website, entirely inside the visitor's browser. The Python code runs through
+[Pyodide](https://pyodide.org) (Python compiled to WebAssembly) in a background worker, and the ledger is saved in
+the browser's own storage. Statements, passwords and transactions are never uploaded; the site only serves files.
+
+- **Deploy:** in Netlify, *Add new site → Import an existing project → GitHub → BankLedger*. `netlify.toml` sets
+  everything (build command `python3 tools/build_web.py`, publish folder `dist`). Every push to `main` redeploys.
+- **Try it locally:** `py -3.14 tools/build_web.py --serve`, then open `http://localhost:8770`.
+- The first visit downloads about 25 MB (Python and the statement readers); later visits come from the browser cache.
+  Opening takes a few seconds while Python starts.
+- Each browser keeps its own ledger, and it stays on that device. Use **Settings → Download backup** to keep a copy or
+  move to another computer; clearing the browser's site data erases it. It runs in one tab at a time.
+- **Close BankLedger** and **Restart** have nothing to close on the web; close the tab instead.
+- Building with Python 3.14 (the version Pyodide uses) precompiles the code so the site opens faster; other versions
+  still work. Everything the site needs, including Pyodide, is copied into `dist/` and checked against
+  published checksums, so the site loads nothing from other servers.
+
 ## Review Bank Statement: the workflow
 
 Everything about statements lives under **Review Bank Statement**: add statements, categorise, export.
@@ -95,6 +113,8 @@ The app accepts connections only from this computer.
 
 Set `BANKLEDGER_DATA` to use a different data folder and `BANKLEDGER_PORT` to use a different port (default 8765). To include a real statement in the tests, set
 `BL_SAMPLE_PDF` (and `BL_SAMPLE_PASSWORD` if needed) for that run.
+
+Browser edition: `web/` (worker, page bridge, AES stand-in for pdfminer), `tools/build_web.py` builds `dist/`.
 
 Backend: Python, FastAPI, SQLite, pdfplumber, openpyxl. Frontend: plain HTML/CSS/JS with no build step.
 The Poppins font is bundled under the SIL Open Font License. Colours: slate and navy with trust blue and profit green.

@@ -1,0 +1,16 @@
+# Pure-Python libraries bundled into the browser edition, pinned to the versions the desktop app is tested with.
+# pydantic, pycryptodome and charset-normalizer come from Pyodide itself (see PYODIDE_PACKAGES in tools/build_web.py).
+fastapi==0.165.2
+starlette==1.10.0
+anyio==4.16.0
+idna==3.21
+typing_extensions==4.16.0
+typing_inspection==0.4.5
+annotated_doc==0.0.7
+opentelemetry-api==1.46.1
+python-multipart==0.0.34
+pdfplumber==0.11.11
+pdfminer.six==20260107
+openpyxl==3.1.5
+et_xmlfile==2.0.0
+xlrd==2.0.2

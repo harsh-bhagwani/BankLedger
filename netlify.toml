@@ -1,0 +1,7 @@
+# Netlify builds the browser edition (everything runs in the visitor's browser; no server code).
+[build]
+  command = "python3 tools/build_web.py"
+  publish = "dist"
+
+[build.environment]
+  PYTHON_VERSION = "3.14"   # same as the browser's Python, so the build can precompile it
