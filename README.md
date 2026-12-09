@@ -26,8 +26,9 @@ the browser's own storage. Statements, passwords and transactions are never uplo
 - **Deploy:** in Netlify, *Add new site → Import an existing project → GitHub → BankLedger*. `netlify.toml` sets
   everything (build command `python3 tools/build_web.py`, publish folder `dist`). Every push to `main` redeploys.
 - **Try it locally:** `py -3.14 tools/build_web.py --serve`, then open `http://localhost:8770`.
-- The first visit downloads about 25 MB (Python and the statement readers); later visits come from the browser cache.
-  Opening takes a few seconds while Python starts.
+- The first visit downloads about 11 MB (Python and the statement readers); later visits come from the browser cache.
+  Opening takes a few seconds while Python starts. The PDF reader and its decryption library load just after the
+  page opens, and the Chinese/Japanese/Korean font maps only if a PDF uses one.
 - Each browser keeps its own ledger, and it stays on that device. Use **Settings → Download backup** to keep a copy or
   move to another computer; clearing the browser's site data erases it. It runs in one tab at a time.
 - **Close BankLedger** and **Restart** have nothing to close on the web; close the tab instead.

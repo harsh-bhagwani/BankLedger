@@ -4,8 +4,6 @@ from __future__ import annotations
 import io
 import re
 
-import pdfplumber
-from pdfminer.pdfdocument import PDFPasswordIncorrect
 
 from .common import (ParseError, PasswordRequired, Row, Statement, build_rows, clean_text, detect_account,
                      detect_bank, detect_period, map_header, parse_amount, parse_date, summary_balance)
@@ -14,6 +12,9 @@ TEXT_SETTINGS = {"vertical_strategy": "text", "horizontal_strategy": "text", "sn
 
 
 def _open(data: bytes, password: str | None):
+    # imported here, not at the top: the PDF libraries take a while to load and most visits don't need them yet
+    import pdfplumber
+    from pdfminer.pdfdocument import PDFPasswordIncorrect
     try:
         return pdfplumber.open(io.BytesIO(data), password=password or "")
     except PDFPasswordIncorrect:

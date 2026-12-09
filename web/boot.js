@@ -11,7 +11,7 @@
     const begin = () => {
       worker = new Worker("/worker.js?v=__BUILD__", { type: "module" });
       worker.onmessage = ({ data: m }) => {
-        if (m.type === "progress") status(`<div>${m.stage}…<small>The first visit downloads about __SIZE__ MB; after that it opens quickly.</small></div>`);
+        if (m.type === "progress") status(`<div>${m.stage}…<small>The first visit downloads about __SIZE__ MB; after that it opens from your browser's cache.</small></div>`);
         else if (m.type === "ready") resolve();
         else if (m.type === "failed") { failed = m.error; reject(new Error(m.error)); }
         else if (m.type === "response") {

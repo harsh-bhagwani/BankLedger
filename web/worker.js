@@ -4,6 +4,8 @@
 import { loadPyodide } from "./pyodide/pyodide.mjs";
 
 const PACKAGES = __PACKAGES__;          // filled in by tools/build_web.py
+const LATER = __LATER__;                // needed only for locked PDFs: loaded right after the page opens
+const CMAPS = __CMAPS__;                // CJK font maps for pdfminer, fetched only if a PDF uses one
 const BUILD = "__BUILD__";
 
 const say = (stage) => postMessage({ type: "progress", stage });
@@ -20,6 +22,8 @@ async function start() {
   py.FS.mkdirTree("/data");
   py.FS.mount(py.FS.filesystems.IDBFS, {}, "/data");
   await sync(true);
+  py.FS.mkdirTree("/usr/share/pdfminer");          // pdfminer looks here first (its CMAP_PATH default)
+  for (const n of CMAPS) py.FS.createLazyFile("/usr/share/pdfminer", n, new URL(`./cmap/${n}`, import.meta.url).href, true, false);
 
   say("Loading the statement readers");
   await py.loadPackage(PACKAGES, { messageCallback: () => {} });
@@ -40,10 +44,17 @@ function persist() {
 const ready = start();
 ready.then(() => postMessage({ type: "ready" }), e => postMessage({ type: "failed", error: String(e && e.message || e) }));
 
+// Once the page is up, get the PDF reader ready in the background so the first PDF import doesn't wait for it.
+const pdfReady = ready.then(() => new Promise(r => setTimeout(r, 1000)))
+  .then(() => py.loadPackage(LATER, { messageCallback: () => {} }))
+  .then(() => py.runPythonAsync("import pdfplumber, pdfminer.pdfdocument"))
+  .catch(e => console.warn("PDF reader warm-up failed; it loads on first use instead", e));
+
 onmessage = async ({ data: m }) => {
   if (m.type !== "request") return;
   try {
     await ready;
+    if (m.url.startsWith("/api/import")) await pdfReady;
     const body = m.body ? py.toPy(new Uint8Array(m.body)) : null;
     const out = await bridge.handle(m.method, m.url, py.toPy(m.headers), body);
     body && body.destroy();

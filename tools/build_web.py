@@ -10,6 +10,7 @@ servers, and statements, passwords and the ledger never leave the visitor's brow
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import http.server
 import importlib._bootstrap_external as _bx
@@ -37,6 +38,8 @@ PYODIDE_CORE = {   # sha256 of the official release files
     "pyodide-lock.json": "5dc2fc119108bc148c7457dc86e7675b5c87e1cafd420b9c34c1eaef7b36c010",
 }
 PYODIDE_PACKAGES = ["pydantic", "pycryptodome", "charset-normalizer"]   # compiled ones, built by Pyodide
+KEEP_SOURCE = {"anyio"}       # reads its own source at import (to set up lazy imports), so it can't go bytecode-only
+LATER = ["pycryptodome"]      # only locked PDFs need it: loaded just after the page opens, not before
 
 HEADERS = """/*
   X-Content-Type-Options: nosniff
@@ -96,29 +99,36 @@ def pyodide_files() -> tuple[list[str], list[Path]]:
 
 
 class Bundle:
-    """Writes .py files into the zip, plus ready-made bytecode when this Python matches Pyodide's,
-    so the browser skips compiling ~1,000 modules on every visit (a few seconds faster to open)."""
+    """Writes modules into the zip as ready-made bytecode when this Python matches Pyodide's, so the browser
+    skips compiling ~600 modules on every visit. Libraries ship as bytecode only (half the download);
+    BankLedger's own code keeps its source too, for readable error messages."""
 
     def __init__(self, z: zipfile.ZipFile, python: str):
         self.z, self.compile = z, sys.version_info[:2] == tuple(int(x) for x in python.split(".")[:2])
         self.compiled, self.names = 0, set()
 
-    def add(self, arcname: str, data: bytes) -> None:
-        self.z.writestr(arcname, data)
+    def add(self, arcname: str, data: bytes, source: bool = False) -> None:
         self.names.add(arcname)
-        if not (self.compile and arcname.endswith(".py")):
+        code = None
+        if self.compile and arcname.endswith(".py"):
+            try:
+                code = compile(data, "/bl/" + arcname, "exec", dont_inherit=True)
+            except (SyntaxError, ValueError):
+                pass
+        if code is None:
+            self.z.writestr(arcname, data)
             return
-        try:
-            code = compile(data, "/bl/" + arcname, "exec", dont_inherit=True)
-        except (SyntaxError, ValueError):
-            return
-        folder, _, name = arcname.rpartition("/")
-        pyc = f"{folder}/__pycache__/{name[:-3]}.{sys.implementation.cache_tag}.pyc".lstrip("/")
-        self.z.writestr(pyc, _bx._code_to_hash_pyc(code, importlib.util.source_hash(data), checked=False))
         self.compiled += 1
+        pyc = _bx._code_to_hash_pyc(code, importlib.util.source_hash(data), checked=False)
+        if source:
+            folder, _, name = arcname.rpartition("/")
+            self.z.writestr(arcname, data)
+            self.z.writestr(f"{folder}/__pycache__/{name[:-3]}.{sys.implementation.cache_tag}.pyc".lstrip("/"), pyc)
+        else:
+            self.z.writestr(arcname[:-3] + ".pyc", pyc)     # sourceless module
 
 
-def app_zip(extra_wheels: list[Path]) -> None:
+def app_zip(extra_wheels: list[Path]) -> list[str]:
     """app.zip: the bankledger package, the bridge, the AES stand-in and the pure-Python libraries."""
     python = json.loads((DIST / "pyodide" / "pyodide-lock.json").read_text(encoding="utf-8"))["info"]["python"]
     wheels = CACHE / "wheels"
@@ -131,12 +141,12 @@ def app_zip(extra_wheels: list[Path]) -> None:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         b = Bundle(z, python)
         for f in sorted((ROOT / "bankledger").rglob("*.py")):
-            b.add(f.relative_to(ROOT).as_posix(), f.read_bytes())
+            b.add(f.relative_to(ROOT).as_posix(), f.read_bytes(), source=True)
         z.writestr("bankledger/static/.keep", "")     # app.py mounts this folder; the site serves the real files
-        b.add("bridge.py", (WEB / "bridge.py").read_bytes())
+        b.add("bridge.py", (WEB / "bridge.py").read_bytes(), source=True)
         for f in sorted((WEB / "pyshim").rglob("*.py")):
-            b.add("pyshim/" + f.relative_to(WEB / "pyshim").as_posix(), f.read_bytes())
-        used = 0
+            b.add("pyshim/" + f.relative_to(WEB / "pyshim").as_posix(), f.read_bytes(), source=True)
+        used, cmaps = 0, []
         for whl in sorted(wheels.glob("*.whl")):
             name, version = whl.name.split("-")[:2]
             if pins.get(name.lower().replace(".", "_")) != version:
@@ -144,8 +154,16 @@ def app_zip(extra_wheels: list[Path]) -> None:
             used += 1
             with zipfile.ZipFile(whl) as w:
                 for item in w.infolist():
-                    if not item.is_dir() and not any(x in item.filename for x in (".dist-info/", ".data/", "/.agents/")):
-                        b.add("vendor/" + item.filename, w.read(item))
+                    if item.is_dir() or any(x in item.filename for x in (".dist-info/", ".data/", "/.agents/")):
+                        continue
+                    if item.filename.startswith("pdfminer/cmap/"):
+                        # 6 MB of Chinese/Japanese/Korean font maps: served as separate files that the worker
+                        # fetches only if a PDF actually uses one
+                        cmaps.append(item.filename.rsplit("/", 1)[1])
+                        (DIST / "cmap").mkdir(exist_ok=True)
+                        (DIST / "cmap" / cmaps[-1]).write_bytes(w.read(item))
+                        continue
+                    b.add("vendor/" + item.filename, w.read(item), source=item.filename.split("/")[0] in KEEP_SOURCE)
         ours = {n.split("/")[1] for n in b.names if n.startswith("vendor/")}
         for whl in extra_wheels:          # Pyodide's pure-Python packages, unless a pinned copy is already in
             with zipfile.ZipFile(whl) as w:
@@ -159,6 +177,7 @@ def app_zip(extra_wheels: list[Path]) -> None:
     (DIST / "app.zip").write_bytes(buf.getvalue())
     print(f"  {used} libraries; " + (f"{b.compiled} modules precompiled for Python {python}" if b.compile else
           f"no precompiled bytecode (build with Python {python[:4]} for a faster start)"))
+    return sorted(cmaps)
 
 
 def build() -> None:
@@ -167,11 +186,15 @@ def build() -> None:
     print("Building the browser edition into dist/")
     shutil.copytree(ROOT / "bankledger" / "static", DIST)
     compiled, pure = pyodide_files()
-    app_zip(pure)
+    cmaps = app_zip(pure)
     build_id = sha256((DIST / "app.zip").read_bytes() + (WEB / "worker.js").read_bytes() + (WEB / "boot.js").read_bytes())[:12]
-    size = sum(f.stat().st_size for f in DIST.rglob("*") if f.is_file() and f.name != "pyodide-lock.json")
+    # what a first visit actually transfers (compressed), leaving out files fetched only when needed
+    later = {f.name for f in (DIST / "pyodide").glob("*.whl") if f.name.endswith("-none-any.whl") or f.name.split("-")[0] in LATER}
+    size = sum(len(gzip.compress(f.read_bytes(), 6)) for f in DIST.rglob("*")
+               if f.is_file() and f.parent.name != "cmap" and f.name not in later)
     worker = (WEB / "worker.js").read_text(encoding="utf-8")
-    worker = worker.replace("__PACKAGES__", json.dumps(compiled)).replace("__BUILD__", build_id)
+    worker = (worker.replace("__PACKAGES__", json.dumps([p for p in compiled if p not in LATER]))
+              .replace("__LATER__", json.dumps(LATER)).replace("__CMAPS__", json.dumps(cmaps)).replace("__BUILD__", build_id))
     (DIST / "worker.js").write_text(worker, encoding="utf-8")
     boot = (WEB / "boot.js").read_text(encoding="utf-8").replace("__BUILD__", build_id).replace("__SIZE__", str(round(size / 2**20)))
     (DIST / "boot.js").write_text(boot, encoding="utf-8")
@@ -182,7 +205,7 @@ def build() -> None:
     index = index.replace("</head>", "<style>.boot{text-align:center}.boot small{display:block;margin-top:8px;font-size:12px}</style>\n</head>")
     (DIST / "index.html").write_text(index, encoding="utf-8")
     (DIST / "_headers").write_text(HEADERS, encoding="utf-8")
-    print(f"Done: dist/ ({size / 2**20:.1f} MB, build {build_id})")
+    print(f"Done: dist/ (first visit downloads about {size / 2**20:.1f} MB, build {build_id})")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -198,7 +221,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if line.startswith("  ") and ":" in line and not line.strip().startswith("Cache-Control"):
                 k, v = line.strip().split(":", 1)
                 self.send_header(k, v.strip())
-        self.send_header("Cache-Control", "no-store")
+        # like Netlify: Pyodide is cached for good, everything else is checked each time
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable" if self.path.startswith("/pyodide/") else "no-cache")
         super().end_headers()
 
 
