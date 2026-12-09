@@ -1,0 +1,21 @@
+# Your data: bank statements, the ledger database and logs never leave this computer
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.pdf
+*.xlsx
+*.xls
+*.csv
+
+# Local environment and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.claude/
+
+# Design mock-ups (not part of the app)
+samples/
+design-directions.html
