@@ -180,6 +180,19 @@ def app_zip(extra_wheels: list[Path]) -> list[str]:
     return sorted(cmaps)
 
 
+def initial_state() -> None:
+    """initial-state.json: what /api/state returns for a brand-new ledger, so a first visit can draw the page
+    before Python has started in the browser. Uses only the standard library (the PDF/Excel readers load lazily)."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        code = ("import json; from bankledger import db, services as S; db.init(); "
+                "print(json.dumps({'txns': S.transactions(), 'categories': S.categories(), 'rules': S.rules(), "
+                "'settings': S.settings(), 'imports': S.list_imports(), 'undo': db.can_undo()}, ensure_ascii=False))")
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                             env={**os.environ, "BANKLEDGER_DATA": tmp, "PYTHONPATH": str(ROOT)}, check=True).stdout
+    (DIST / "initial-state.json").write_text(out.strip(), encoding="utf-8")
+
+
 def build() -> None:
     if DIST.exists():
         shutil.rmtree(DIST)
@@ -187,6 +200,7 @@ def build() -> None:
     shutil.copytree(ROOT / "bankledger" / "static", DIST)
     compiled, pure = pyodide_files()
     cmaps = app_zip(pure)
+    initial_state()
     build_id = sha256((DIST / "app.zip").read_bytes() + (WEB / "worker.js").read_bytes() + (WEB / "boot.js").read_bytes())[:12]
     # what a first visit actually transfers (compressed), leaving out files fetched only when needed
     later = {f.name for f in (DIST / "pyodide").glob("*.whl") if f.name.endswith("-none-any.whl") or f.name.split("-")[0] in LATER}

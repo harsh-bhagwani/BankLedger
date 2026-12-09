@@ -41,6 +41,21 @@ function persist() {
   return saving;
 }
 
+// After changes, hand the page a fresh copy of the ledger state; boot.js keeps it so the next visit can
+// show the app at once, before Python has started.
+let snapTimer = null;
+function snapshot() {
+  clearTimeout(snapTimer);
+  snapTimer = setTimeout(async () => {
+    try {
+      const out = await bridge.handle("GET", "/api/state", py.toPy([]), null);
+      const [status, , bytes] = out.toJs();
+      out.destroy();
+      if (status === 200) postMessage({ type: "state", text: new TextDecoder().decode(bytes) });
+    } catch (e) { console.warn("Couldn't save the start-up copy", e); }
+  }, 300);
+}
+
 const ready = start();
 ready.then(() => postMessage({ type: "ready" }), e => postMessage({ type: "failed", error: String(e && e.message || e) }));
 
@@ -63,6 +78,7 @@ onmessage = async ({ data: m }) => {
     const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     if (m.method !== "GET") await persist();
     postMessage({ type: "response", id: m.id, status, headers, body: buf }, [buf]);
+    if (m.method !== "GET") snapshot();
   } catch (e) {
     const buf = new TextEncoder().encode(JSON.stringify({ error: "Something went wrong inside BankLedger: " + String(e && e.message || e).split("\n").filter(Boolean).pop() })).buffer;
     postMessage({ type: "response", id: m.id, status: 500, headers: [["content-type", "application/json"]], body: buf }, [buf]);

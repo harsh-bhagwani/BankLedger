@@ -79,7 +79,7 @@ $("#undoBtn").addEventListener("click", () => undo().catch(fail));
 $("#newSessBtn").addEventListener("click", () => newSession());
 
 // Hand the router to views without circular-import timing issues.
-window.BL = { go, rerender };
+window.BL = { go, rerender, refresh: () => load() };   // refresh: the browser edition reloads data once it is ready
 
 // ------------------------------------------------------------------ out-of-date server
 // The pages load fresh from disk, but a BankLedger started before an update still runs the old code.
